@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Twibbon PKS Sumbar</title>
+<style>
+:root{--or:#fe5000;--ink:#171310;--bg:#fff;--soft:#f3f1ef;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--ink:#f6f2ef;--bg:#171310;--soft:#282220;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--or);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;text-align:center}
+h1{margin:0;font-size:22px;font-weight:800}
+header p{margin:2px 0 0;font-size:14px}
+main{max-width:480px;margin:auto;padding:16px 16px calc(32px + env(safe-area-inset-bottom))}
+canvas{display:block;width:100%;height:auto;border-radius:8px;touch-action:none;cursor:grab;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/24px 24px}
+button,.btn{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px;background:var(--soft);color:var(--ink);cursor:pointer;text-align:center;display:block;width:100%}
+.main{background:var(--or);color:#fff;margin-top:12px}
+button:disabled{opacity:.45;cursor:default}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+label.s{display:grid;grid-template-columns:96px 1fr;align-items:center;margin-top:10px}
+input[type=range]{width:100%;accent-color:var(--or)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+input:focus-visible+.btn{outline:3px solid var(--ink)}
+#msg{font-size:14px;text-align:center}
+#result img{width:100%;border-radius:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Twibbon PKS Sumbar</h1><p>Pilih foto, atur posisinya, lalu simpan.</p></header>
+<main>
+<canvas id="cv" width="1080" height="1350" aria-label="Pratinjau twibbon"></canvas>
+<p id="msg" role="status">Memuat bingkai…</p>
+
+<input type="file" id="photoFile" accept="image/*">
+<label class="btn main" for="photoFile">Pilih foto</label>
+
+<div id="tools" hidden>
+  <label class="s">Perbesar<input type="range" id="zoom" min="20" max="500" value="100"></label>
+  <label class="s">Putar<input type="range" id="rot" min="-180" max="180" value="0"></label>
+  <label class="s">Kecerahan<input type="range" id="bri" min="50" max="150" value="100"></label>
+  <label class="s">Kontras<input type="range" id="con" min="50" max="150" value="100"></label>
+  <label class="s">Warna<input type="range" id="sat" min="0" max="200" value="100"></label>
+  <div class="row">
+    <button id="r90">Putar 90°</button><button id="flip">Cermin</button><button id="reset">Ulangi</button>
+  </div>
+  <button class="main" id="save">Simpan foto</button>
+</div>
+<div id="result" hidden><p>Kalau foto tidak terunduh, tekan lama gambar ini lalu pilih simpan.</p><img id="out" alt="Hasil twibbon"></div>
+<button id="share" style="margin-top:12px">Bagikan link</button>
+</main>
+<script>
+// Daftar bingkai = nama file PNG di folder yang sama. Link: ?t=nama
+const name=(new URLSearchParams(location.search).get('t')||'twibbon').replace(/[^\w-]/g,'');
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+let box,frame=null,src=null,pic=null,s={x:0,y:0,z:1,r:0,f:1};
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(pic){
+    const base=Math.max(box.w/pic.width,box.h/pic.height)*s.z;
+    ctx.save();
+    ctx.translate(box.x+s.x,box.y+s.y);
+    ctx.rotate(s.r*Math.PI/180);
+    ctx.scale(base*s.f,base);
+    ctx.drawImage(pic,-pic.width/2,-pic.height/2);
+    ctx.restore();
+  }
+  if(frame)ctx.drawImage(frame,0,0,cv.width,cv.height);
+}
+// Cari area transparan supaya foto otomatis pas di tengahnya
+function hole(img){
+  const full={x:cv.width/2,y:cv.height/2,w:cv.width,h:cv.height};
+  try{
+    const o=document.createElement('canvas'),W=o.width=200,H=o.height=Math.round(200*cv.height/cv.width);
+    const g=o.getContext('2d');g.drawImage(img,0,0,W,H);
+    const p=g.getImageData(0,0,W,H).data;
+    let l=W,t=H,r=0,b=0;
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(p[(y*W+x)*4+3]<128){l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x+1);b=Math.max(b,y+1)}
+    if(r<=l)return full;
+    const k=cv.width/W;
+    return{x:(l+r)/2*k,y:(t+b)/2*k,w:(r-l)*k,h:(b-t)*k};
+  }catch(e){return full}
+}
+function setFrame(img){
+  frame=img;
+  const k=Math.min(1,2160/Math.max(img.width,img.height));
+  cv.width=Math.round(img.width*k);cv.height=Math.round(img.height*k);
+  box=hole(img);
+  $('msg').textContent=pic?'Geser foto dengan jari, cubit untuk memperbesar dan memutar.':'Bingkai siap. Pilih fotomu.';
+  draw();
+}
+function load(url,ok,fail){const i=new Image();i.onload=()=>ok(i);i.onerror=fail;i.src=url}
+function noFrame(){$('msg').textContent='Bingkai "'+name+'.png" belum ditemukan.';}
+load(name+'.png',setFrame,noFrame);
+
+$('photoFile').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  load(URL.createObjectURL(f),img=>{
+    const k=Math.min(1,2000/Math.max(img.width,img.height));
+    src=document.createElement('canvas');
+    src.width=Math.round(img.width*k);src.height=Math.round(img.height*k);
+    src.getContext('2d').drawImage(img,0,0,src.width,src.height);
+    reset();$('tools').hidden=false;
+    $('msg').textContent='Geser foto dengan jari, cubit untuk memperbesar dan memutar.';
+  },()=>$('msg').textContent='Foto tidak bisa dibuka. Coba format JPG atau PNG.');
+};
+
+// Kecerahan, kontras, warna dihitung per piksel agar jalan juga di iPhone lama
+function adjust(){
+  const b=$('bri').value/100,c=$('con').value/100,t=$('sat').value/100;
+  if(b===1&&c===1&&t===1){pic=src;return draw()}
+  const o=document.createElement('canvas');o.width=src.width;o.height=src.height;
+  const g=o.getContext('2d');g.drawImage(src,0,0);
+  const d=g.getImageData(0,0,o.width,o.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){
+    const l=.299*p[i]+.587*p[i+1]+.114*p[i+2];
+    for(let j=0;j<3;j++)p[i+j]=((l+(p[i+j]-l)*t)*b-128)*c+128;
+  }
+  g.putImageData(d,0,0);pic=o;draw();
+}
+let wait;
+['bri','con','sat'].forEach(id=>$(id).oninput=()=>{clearTimeout(wait);wait=setTimeout(adjust,40)});
+
+function sync(){$('zoom').value=s.z*100;$('rot').value=s.r;draw()}
+const clamp=z=>Math.min(5,Math.max(.2,z));
+const wrap=r=>((r+180)%360+360)%360-180;
+function reset(){s={x:0,y:0,z:1,r:0,f:1};$('bri').value=$('con').value=$('sat').value=100;pic=src;sync()}
+$('zoom').oninput=e=>{s.z=e.target.value/100;draw()};
+$('rot').oninput=e=>{s.r=+e.target.value;draw()};
+$('r90').onclick=()=>{s.r=wrap(s.r+90);sync()};
+$('flip').onclick=()=>{s.f*=-1;draw()};
+$('reset').onclick=reset;
+
+const pts=new Map();
+const pos=e=>{const b=cv.getBoundingClientRect(),k=cv.width/b.width;return{x:(e.clientX-b.left)*k,y:(e.clientY-b.top)*k}};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,pos(e))};
+cv.onpointerup=cv.onpointercancel=e=>pts.delete(e.pointerId);
+cv.onpointermove=e=>{
+  if(!pic||!pts.has(e.pointerId))return;
+  const old=[...pts.values()];
+  const prev=pts.get(e.pointerId),now=pos(e);
+  pts.set(e.pointerId,now);
+  if(pts.size===1){s.x+=now.x-prev.x;s.y+=now.y-prev.y}
+  else{
+    const [a,b]=old,[c,d]=[...pts.values()];
+    s.z=clamp(s.z*Math.hypot(d.x-c.x,d.y-c.y)/(Math.hypot(b.x-a.x,b.y-a.y)||1));
+    s.r=wrap(s.r+(Math.atan2(d.y-c.y,d.x-c.x)-Math.atan2(b.y-a.y,b.x-a.x))*180/Math.PI);
+    s.x+=(c.x+d.x-a.x-b.x)/2;s.y+=(c.y+d.y-a.y-b.y)/2;
+  }
+  sync();
+};
+cv.addEventListener('wheel',e=>{if(!pic)return;e.preventDefault();s.z=clamp(s.z*(e.deltaY<0?1.06:.94));sync()},{passive:false});
+
+$('save').onclick=()=>{
+  if(!frame){$('msg').textContent='Bingkai belum ada, foto belum bisa disimpan.';return}
+  cv.toBlob(blob=>{
+    const url=URL.createObjectURL(blob);
+    $('out').src=url;$('result').hidden=false;
+    const a=document.createElement('a');a.href=url;a.download=name+'-pks-sumbar.png';
+    document.body.appendChild(a);a.click();a.remove();
+  },'image/png');
+};
+
+$('share').onclick=async()=>{
+  const url=location.href;
+  try{
+    if(navigator.share)await navigator.share({title:'Twibbon PKS Sumbar',text:'Yuk pasang fotomu di Twibbon PKS Sumbar',url});
+    else{await navigator.clipboard.writeText(url);$('share').textContent='Link tersalin'}
+  }catch(e){
+    if(e.name!=='AbortError')$('share').textContent='Salin link dari kolom alamat browser';
+  }
+};
+</script>
+</body>
+</html>
